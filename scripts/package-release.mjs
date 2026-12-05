@@ -1,8 +1,9 @@
 import { cp, mkdir } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { dirname, resolve, join } from 'node:path';
 
 const [publish, destination] = process.argv.slice(2).map(path => resolve(path));
 if (!publish || !destination) throw new Error('Usage: node scripts/package-release.mjs <publish-dir> <empty-stage-dir>');
+await mkdir(dirname(destination), { recursive: true });
 await mkdir(destination, { recursive: false });
 for (const path of ['.agents', '.claude-plugin', '.mcp.json', 'LICENSE', 'README.md', 'clients', 'funmcp.example.json', 'omp', 'package.json', 'package-lock.json', 'sandbox']) {
   await cp(path, join(destination, path), { recursive: true });
