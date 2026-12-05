@@ -14,6 +14,10 @@ open TDesu.FSharp.IO
 open ModelContextProtocol.Client
 open ModelContextProtocol.Protocol
 
+type internal GuestLanguage =
+    | JavaScript
+    | Python
+
 module internal Runner =
     let private utf8 = UTF8Encoding(false)
     let private maxCalls = 16
@@ -27,12 +31,27 @@ module internal Runner =
             do! writer.FlushAsync(ct)
         }
 
-    let private openWorker () =
-        let script = Path.Combine(Catalog.root, "sandbox", "run.mjs")
+    let private openWorker language =
+        let executable, arguments =
+            match language with
+            | JavaScript -> "node", [| Path.Combine(Catalog.root, "sandbox", "run.mjs") |]
+            | Python ->
+                let host = Path.Combine(Catalog.root, "artifacts", "python", "host")
+
+                let interpreter =
+                    if OperatingSystem.IsWindows() then
+                        Path.Combine(host, "Scripts", "python.exe")
+                    else
+                        Path.Combine(host, "bin", "python")
+
+                if not (File.Exists(interpreter)) then
+                    Errors.fail "Python WASI is not installed. Run npm run setup:python in the plugin directory."
+
+                interpreter, [| "-I"; Path.Combine(Catalog.root, "sandbox", "run-python.py") |]
 
         let start =
             ProcessStartInfo(
-                "node",
+                executable,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
@@ -42,7 +61,9 @@ module internal Runner =
                 StandardOutputEncoding = utf8
             )
 
-        start.ArgumentList.Add(script)
+        for argument in arguments do
+            start.ArgumentList.Add(argument)
+
         start.Environment.Clear()
 
         for name in [ "PATH"; "SystemRoot"; "WINDIR" ] do
@@ -54,7 +75,9 @@ module internal Runner =
         try
             Process.Start(start)
         with :? ComponentModel.Win32Exception ->
-            Errors.fail "Cannot launch Node.js. Install Node.js 22+ and make node available on PATH."
+            match language with
+            | JavaScript -> Errors.fail "Cannot launch Node.js. Install Node.js 22+ and make node available on PATH."
+            | Python -> Errors.fail "Cannot launch the Python WASI host. Run npm run setup:python."
 
     let private prepare
         servers
@@ -176,7 +199,7 @@ module internal Runner =
                 return JsonSerializer.SerializeToElement(text)
         }
 
-    let private serve (worker: Process) allowed (ct: CancellationToken) =
+    let private serve (worker: Process) language allowed (ct: CancellationToken) =
         task {
             let mutable calls = 0
             let mutable completed = ValueNone
@@ -185,10 +208,13 @@ module internal Runner =
                 let! line = worker.StandardOutput.ReadLineAsync(ct)
 
                 if isNull line then
-                    Errors.fail "JS worker exited before returning a result. Run npm ci in the plugin directory."
+                    match language with
+                    | JavaScript ->
+                        Errors.fail "JS worker exited before returning a result. Run npm ci in the plugin directory."
+                    | Python -> Errors.fail "Python WASI worker exited before returning a result."
 
                 if utf8.GetByteCount(line) > maxBridgeBytes then
-                    Errors.fail "JS worker returned an oversized protocol message."
+                    Errors.fail "Worker returned an oversized protocol message."
 
                 use doc = JsonDocument.Parse(line)
                 let message = doc.RootElement
@@ -210,6 +236,9 @@ module internal Runner =
                     let! reply =
                         task {
                             try
+                                if language = Python && utf8.GetByteCount(args.GetRawText()) > 16 * 1024 then
+                                    Errors.fail "Tool arguments exceed 16 KiB."
+
                                 let! value = call allowed name args json ct
                                 let encoded = JsonSerializer.Serialize({| ok = true; value = value |})
 
@@ -227,8 +256,14 @@ module internal Runner =
 
                     do! write worker.StandardInput reply ct
                 | "result" -> completed <- ValueSome(message.GetProperty("value").Clone())
-                | "error" -> Errors.fail (message.GetProperty("error").GetString())
-                | _ -> Errors.fail "Invalid response from JS worker."
+                | "error" ->
+                    let detail = message.GetProperty("error").GetString()
+
+                    if String.IsNullOrEmpty(detail) || utf8.GetByteCount(detail) > 1024 then
+                        Errors.fail "Execution worker returned an invalid or oversized diagnostic."
+
+                    Errors.fail detail
+                | _ -> Errors.fail "Invalid response from the execution worker."
 
             return completed.Value
         }
@@ -240,13 +275,13 @@ module internal Runner =
         with :? InvalidOperationException ->
             ()
 
-    let run servers revisions (code: string) (ct: CancellationToken) =
+    let run language servers revisions (code: string) (ct: CancellationToken) =
         task {
             if String.IsNullOrWhiteSpace(code) || utf8.GetByteCount(code) > maxScriptBytes then
-                Errors.fail "Code must be a non-empty JavaScript function body of at most 16 KiB."
+                Errors.fail "Code must be a non-empty function body of at most 16 KiB."
 
             if not (available.Wait(0)) then
-                Errors.fail "All four JS workers are busy."
+                Errors.fail "All four execution workers are busy."
 
             try
                 use changed = new CancellationTokenSource()
@@ -276,12 +311,12 @@ module internal Runner =
                 try
                     let! allowed = prepare servers revisions sessions changed token
                     token.ThrowIfCancellationRequested()
-                    use worker = openWorker ()
+                    use worker = openWorker language
                     use stopOnce = Disposable.createOnce (fun () -> stop worker)
                     use _stop = token.Register(fun () -> stopOnce.Dispose())
                     worker.BeginErrorReadLine()
                     do! write worker.StandardInput (JsonSerializer.Serialize({| code = code |})) token
-                    let! result = serve worker allowed token
+                    let! result = serve worker language allowed token
                     token.ThrowIfCancellationRequested()
                     return result
                 with

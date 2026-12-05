@@ -25,6 +25,7 @@ jobs:
       - run: dotnet tool restore
       - run: npm run format:check
       - run: npm run build
+      - run: npm run setup:python
       - run: npm test
       - if: startsWith(github.ref, 'refs/tags/v')
         run: |

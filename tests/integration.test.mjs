@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -262,4 +263,59 @@ test('callJson parses only one JSON text block and preserves structured results'
   assert.deepEqual(await c.read('execute', { tools, code: code('book') }), { text: 'lookup:book', version: 1 });
   await c.rejects('execute', { tools, code: code('plain-text') }, /not valid JSON/);
   await c.rejects('execute', { tools, code: code('mixed') }, /single JSON text block/);
+});
+
+test('Python composes authorized MCP calls without host filesystem or network access', async t => {
+  const { config } = await layout(t);
+  const c = await client(t, config);
+  const tools = revisions(await c.read('search', { query: 'books/', format: 'compact' }));
+  const listener = createServer(socket => socket.end());
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  t.after(() => new Promise(resolve => listener.close(resolve)));
+  const port = listener.address().port;
+  const result = await c.read('execute', { language: 'python', tools, code: `
+try:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
+        connection.settimeout(1)
+        connection.connect(("127.0.0.1", ${port}))
+        reached_host = True
+except (ImportError, OSError):
+    reached_host = False
+import os
+a = call_json("books/lookup", {"query": "book"})
+b = call("books/details", {"query": a["text"]})
+def allowed(path, mode):
+    try:
+        with open(path, mode):
+            return True
+    except OSError:
+        return False
+return {
+    "text": b["text"],
+    "workspace": allowed("package.json", "rb"),
+    "stdlib_write": allowed("/runtime/lib/python3.15/json/__init__.py", "ab"),
+    "host_config": "FUNMCP_CONFIG" in os.environ,
+    "network": reached_host,
+}` });
+  assert.deepEqual(result, { text: 'details:lookup:book', workspace: false, stdlib_write: false, host_config: false, network: false });
+  await c.rejects('execute', { language: 'python', code: 'return call("books/lookup", {"query":"book"})' }, /not declared/);
+  await c.rejects('execute', { language: 'python', code: 'while True:\n    pass' }, /fuel budget|deadline/);
+});
+
+test('Python worker frames cannot exceed the host argument and error budgets', async t => {
+  const { config } = await layout(t);
+  const c = await client(t, config);
+  const tools = revisions(await c.read('search', { query: 'books/lookup' }));
+  const code = `
+import json
+import sys
+print(json.dumps({"type":"call","name":"books/lookup","args":{"query":"x" * 17000},"json":False}), file=sys.__stdout__, flush=True)
+return json.loads(sys.stdin.readline())["error"]`;
+  assert.match(await c.read('execute', { language: 'python', tools, code }), /arguments exceed 16 KiB/);
+  await c.rejects('execute', { language: 'python', code: `
+import json
+import sys
+print(json.dumps({"type":"error","error":"x" * 5000}), file=sys.__stdout__, flush=True)` }, /oversized diagnostic/);
 });

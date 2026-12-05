@@ -303,11 +303,11 @@ type CodeMode =
                 return Result.error message
         }
 
-    [<McpServerTool(Name = "execute", Title = "Run isolated FunMCP JavaScript");
-      Description("Run one JavaScript async function body in a fresh QuickJS/WASM guest. It can only call the tools declared with current revisions from search. Only the returned JSON value is visible to the model. On CATALOG_CHANGED, search again before retrying.")>]
+    [<McpServerTool(Name = "execute", Title = "Run isolated FunMCP code");
+      Description("Run a JavaScript or Python function body in a fresh WASM guest. It can only call tools declared with current revisions from search. Only the returned JSON value is visible to the model. On CATALOG_CHANGED, search again before retrying.")>]
     static member Execute
         (
-            [<Description("JavaScript async function body. call returns structured data or text blocks; callJson returns structured data or parses one JSON text block. No Node.js, network, or filesystem APIs.")>] code:
+            [<Description("Function body with return. Both languages expose call; JavaScript exposes callJson and Python exposes call_json. These helpers return structured data or parse one JSON text block in JSON mode.")>] code:
                 string,
             ct: CancellationToken,
             [<Optional;
@@ -317,10 +317,20 @@ type CodeMode =
             [<Optional;
               DefaultParameterValue(4096);
               Description("Maximum UTF-8 bytes of final JSON, 256–16384. Oversized results are rejected, not truncated.")>] maxBytes:
-                int
+                int,
+            [<Optional;
+              DefaultParameterValue("javascript");
+              Description("javascript (default) or python. Python requires the optional WASI runtime.")>] language:
+                string
         ) =
         task {
             try
+                let guest =
+                    match language with
+                    | "javascript" -> JavaScript
+                    | "python" -> Python
+                    | _ -> Errors.fail "Choose language javascript or python."
+
                 match maxBytes with
                 | Between 256 16384 -> ()
                 | _ -> Errors.fail "Use maxBytes 256–16384."
@@ -331,7 +341,7 @@ type CodeMode =
                     else
                         Catalog.load ()
 
-                let! value = Runner.run servers tools code ct
+                let! value = Runner.run guest servers tools code ct
                 let text = value.GetRawText()
 
                 if Encoding.UTF8.GetByteCount(text) > maxBytes then

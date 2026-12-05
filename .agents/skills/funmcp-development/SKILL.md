@@ -13,6 +13,7 @@ For contributors working in the FunMCP project root.
 ```sh
 npm ci
 dotnet tool restore
+npm run setup:python
 ```
 
 Use the SDK in `global.json` and the local funtomatoes manifest in `.config/dotnet-tools.json`. Do not substitute upstream Fantomas or add a line-length policy. Prefer F# active patterns from `TDesu.FSharp.ActivePatterns` for numerical bounds at public inputs. Reuse TDesu.FSharp cancellation and lifetime helpers where they match the operation.
