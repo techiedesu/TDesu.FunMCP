@@ -367,7 +367,7 @@ module Program =
         builder.Services
             .AddMcpServer(fun options ->
                 options.ProtocolVersion <- "2025-11-25"
-                options.ServerInfo <- Implementation(Name = "funmcp", Version = "0.1.0")
+                options.ServerInfo <- Implementation(Name = "funmcp", Version = "0.2.0")
 
                 options.ServerInstructions <-
                     "Use search to inspect tools and copy their individual revisions into execute.tools. Call only declared ids from JavaScript and return a small JSON result. Search again if the catalog changes.")

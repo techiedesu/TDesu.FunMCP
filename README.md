@@ -60,7 +60,7 @@ const { entries } = callJson("flib/flib_toc", { libId: book.libId, limit: 3 });
 return { title: book.title, headings: entries.map(entry => entry.title) };
 ```
 
-The default language is JavaScript. In a source build, install the optional CPython WASI runtime with `npm run setup:python` from the plugin directory (requires host Python 3.11+ with `venv`). Set `execute.language` to `python` and use `call_json` instead of `callJson`:
+The default language is JavaScript. With FunMCP 0.2.0 or later, install the optional CPython WASI runtime with `npm run setup:python` from the plugin directory (requires host Python 3.11+ with `venv`). Set `execute.language` to `python` and use `call_json` instead of `callJson`:
 
 ```python
 books = call_json("flib/flib_find", {"query": "Дюна", "limit": 1})
