@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "funmcp": {
+      "type": "stdio",
+      "command": "dotnet",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/FunMCP/bin/Release/net11.0/publish/FunMCP.dll"],
+      "env": { "FUNMCP_ROOT": "${CLAUDE_PLUGIN_ROOT}" }
+    }
+  }
+}

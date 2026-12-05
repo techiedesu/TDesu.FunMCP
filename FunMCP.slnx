@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/FunMCP/FunMCP.fsproj" />
+  <Project Path="src/FunMCP.Client/FunMCP.Client.fsproj" />
+</Solution>

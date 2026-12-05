@@ -1,0 +1,9 @@
+{
+  "servers": [
+    {
+      "name": "flib",
+      "url": "http://127.0.0.1:8080/mcp",
+      "allow": ["flib_find", "flib_book", "flib_authors", "flib_toc"]
+    }
+  ]
+}
